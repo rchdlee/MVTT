@@ -312,7 +312,7 @@ def plot_averaged_data(root_dir: Path, groups_to_plot: list, comparison_name: st
 def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, mice_to_exclude: list, runs_to_exclude: list):
     # Setup directories
     today = date.today().strftime("%Y-%m-%d")
-    save_path = Path(root_dir / "__PLOTS__" / f"{today}_{groups_to_plot[0]}")
+    save_path = Path(root_dir / "__PLOTS__" / f"{today}_{plot_title}")
     save_path.mkdir(parents=True, exist_ok=True)
     
     # Load MASTERDATA csv as master_df
@@ -335,6 +335,11 @@ def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, m
     print(processed_df)
     x_axis = "run"
     metrics_to_plot = ["void", "leak", "Avg Void Vol (ul)"]
+
+    # Save data used to make plots
+    csv_file_name = save_path / f"{plot_title}_source_data.csv"
+    processed_df.to_csv(csv_file_name, index=False)
+    print(f"Data saved to: {csv_file_name}")
 
 
     for metric in metrics_to_plot:
@@ -408,13 +413,13 @@ def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, m
 
             plt.tight_layout()
             plot_file_name = save_path / f"SEQUENTIAL_{plot_title}_{metric}.png"
-            # plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
-            plt.show()
+            plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+            # plt.show()
 
 def plot_sequential_data_normalized(root_dir: Path, plot_title:str, groups_to_plot: list, mice_to_exclude: list, runs_to_exclude: list):
     # Setup directories
     today = date.today().strftime("%Y-%m-%d")
-    save_path = Path(root_dir / "__PLOTS__" / f"Normalized_data_{plot_title}_{today}")
+    save_path = Path(root_dir / "__PLOTS__" / f"{today}_{plot_title}_normalized")
     save_path.mkdir(parents=True, exist_ok=True)
     
     # Load MASTERDATA csv as master_df
@@ -446,9 +451,14 @@ def plot_sequential_data_normalized(root_dir: Path, plot_title:str, groups_to_pl
 
     x_axis = "run"
     # metrics_to_plot = []
-    metrics_to_plot = [r"void (% change)", r"leak (% change)", r"Avg Void Vol (ul) (% change)"]
+    # metrics_to_plot = [r"void (% change)", r"leak (% change)", r"Avg Void Vol (ul) (% change)"]
     # metrics_to_plot = [r"void (raw change)", r"leak (raw change)", r"Avg Void Vol (ul) (raw change)"]
+    metrics_to_plot = [r"void (% change)", r"leak (% change)", r"Avg Void Vol (ul) (% change)", r"void (raw change)", r"leak (raw change)", r"Avg Void Vol (ul) (raw change)"]
 
+    # Save data used to make plots
+    csv_file_name = save_path / f"{plot_title}_source_data.csv"
+    processed_df.to_csv(csv_file_name, index=False)
+    print(f"Data saved to: {csv_file_name}")
 
     for metric in metrics_to_plot:
         plt.figure(figsize=(9,6))
@@ -519,13 +529,21 @@ def plot_sequential_data_normalized(root_dir: Path, plot_title:str, groups_to_pl
             # else:
             #     plt.ylim([abs(y_min) * -1.5, abs(y_min) * 1.5])
 
+            if "raw" in metric:
+                plt.ylim([-500,500])
+                ticks = np.arange(-500, 501, 10)
+                labels = [str(t) if t % 50 == 0 else "" for t in ticks]
+                plt.yticks(ticks, labels)
+                plt.grid(axis="y", linestyle="--", linewidth=0.5, alpha=0.7)
+                bold_lines = [-400, -300, -200, -100, 0, 100, 200, 300, 400]
 
-            plt.ylim([-300,300])
-            ticks = np.arange(-300, 301, 10)
-            labels = [str(t) if t % 50 == 0 else "" for t in ticks]
-            plt.yticks(ticks, labels)
-            plt.grid(axis="y", linestyle="--", linewidth=0.5, alpha=0.7)
-            bold_lines = [-200, -100, 0, 100, 200]
+            if "%" in metric:
+                plt.ylim([-300,300])
+                ticks = np.arange(-300, 301, 10)
+                labels = [str(t) if t % 50 == 0 else "" for t in ticks]
+                plt.yticks(ticks, labels)
+                plt.grid(axis="y", linestyle="--", linewidth=0.5, alpha=0.7)
+                bold_lines = [-200, -100, 0, 100, 200]
 
             for val in bold_lines:
                 plt.axhline(y=val, color='gray', linewidth=0.5, alpha=0.8, zorder=1)
@@ -584,15 +602,25 @@ def plot_every_individual_group():
 # project_dir = Path(r"C:\Users\Richard\_Vork\MVT\ERa_KO")
 # project_dir = Path(r"C:\Users\rlee21\Documents\MVT\MVT_files\ERa_KO")
 # project_dir = Path(r"C:\Users\rlee21\Documents\MVT\Penk_FRT_Gq")
-project_dir = Path(r"C:\Users\Richard\_Vork\Penk_FRT_Gq")
+# project_dir = Path(r"C:\Users\Richard\_Vork\Penk_FRT_Gq")
+project_dir = Path(r"C:\Users\rlee21\OneDrive - Beth Israel Lahey Health\Verstegen-lab Shared OneDrive\ERa Project\MVT\MVT_files\ERa_KO")
 # #########################################################################
 
 # ##plotsequentialdata: project dir,
 # # plot_sequential_data(project_dir, "ERa-KO Females - ALL mice including miss", ["ELF"], [], [])
 # # plot_sequential_data(project_dir, "ERa-KO Females - only bilateral hits", ["ELF"], [4203, 4260, 4990, 4991, 4988], [])
 # plot_sequential_data(project_dir, "ELF1 Misses or Unilat", ["ELF"], [4989, 4202, 4204], [])
-plot_sequential_data(project_dir, "Penk FRT Gq", ["Penk_FRT_Gq"], [], [])
+# plot_sequential_data(project_dir, "Penk FRT Gq", ["Penk_FRT_Gq"], [], [])
 
+
+
+# plot_sequential_data(project_dir, "ELM1 only", ["ELM"], [4495, 4496, 4497, 4470], [])
+# plot_sequential_data(project_dir, "ELM2 only", ["ELM"], [3658, 3659, 3524, 3525], [])
+# plot_sequential_data(project_dir, "ELM all bilateral", ["ELM"], [4496, 4470], [])
+
+plot_sequential_data_normalized(project_dir, "ELM1 only", ["ELM"], [4495, 4496, 4497, 4470], ["Baseline1"])
+plot_sequential_data_normalized(project_dir, "ELM2 only", ["ELM"], [3658, 3659, 3524, 3525], ["Baseline1"])
+plot_sequential_data_normalized(project_dir, "ELM all bilateral", ["ELM"], [4496, 4470], ["Baseline1"])
 
 
 # # ELM1 || ELM2

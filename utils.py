@@ -20,6 +20,18 @@ import helpers
 # create_group_summary_byrun
 #
 
+def get_master_df(root_dir: Path):
+    master_csv_path = list(root_dir.glob("MASTERDATA*"))[0]
+    master_df = pd.read_csv(master_csv_path)
+
+    return master_df
+
+def get_unique_groups(df: pd.DataFrame):
+    unique_groups = df["group"].unique()
+
+    return unique_groups
+
+
 # Process _eventdata.csv into _eventdata_processed.csv
 def process_event_data(dir: Path) -> tuple[pd.DataFrame, dict]: # single directory containing video, eventdata, metadata, etc
     # Get video name
@@ -254,17 +266,150 @@ def create_group_summary_byrun(group_folder: Path):
 
 
 
-####################################################
-####################################################
+###################################################################
+###################################################################
 # # PLOT
-####################################################
+###################################################################
 # plot_sequential_data
-####################################################
+# plot_sequential_data_normalized
+# plot_run_rasters
+###################################################################
 
-def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, mice_to_exclude: list, runs_to_include: list):
+def plot_single_group(root_dir: Path, group_to_plot: str):
     # Set up directories
     today = date.today().strftime("%Y%m%d")
-    save_path = root_dir / "__PLOTS__" / f"{plot_title}_{today}"
+    save_path = root_dir / "__PLOTS__" / f"{today}_{group_to_plot}_summary_plot"
+    save_path.mkdir(parents = True, exist_ok = True)
+
+    # Load masterdata csv as master_df
+    master_csv_path = list(root_dir.glob("MASTERDATA*"))[0]
+    master_df = pd.read_csv(master_csv_path)
+
+    # Filter master_df to contain only group_to_plot
+    processed_df = master_df[master_df["group"].str.contains(group_to_plot)].copy()
+    
+    # Setup for plot
+    processed_df["run"] = processed_df["run"].astype(str)
+    x_axis = "run"
+    metrics_to_plot = ["void", "leak", "Avg Void Vol (ul)"]
+
+    # Save processed data as csv
+    csv_file_name = save_path / f"{group_to_plot}_summary_source_data.csv"
+    processed_df.to_csv(csv_file_name, index=False)
+    print(f"\nData saved to: {csv_file_name}")
+
+    # Generate and save run comparison plots
+    for metric in metrics_to_plot:
+        plt.figure(figsize=(7,6))
+
+        run_order = sorted(processed_df[x_axis].unique())
+
+        # Scatter point jitter
+        unique_mice = processed_df["Mouse"].unique()
+        jitter_map = {mouse: (i - len(unique_mice) / 2) * 0.025 for i, mouse in enumerate(unique_mice)}
+        run_map = {val: i for i, val in enumerate(run_order)}
+        processed_df["x_numeric"] = processed_df[x_axis].map(run_map) + processed_df["Mouse"].map(jitter_map)
+
+        # Legend Label
+        processed_df["Legend Label"] = processed_df.apply(
+            lambda row: f"{row["Mouse"]} ({row["cohort"]})",
+            axis=1
+            )
+        
+        # Plot
+        sns.barplot(
+            data=processed_df, 
+            x=x_axis, 
+            y=metric,
+            order=run_order,
+            alpha=0.3,
+            width=0.6,
+            gap=0,
+            color="gray",
+            capsize=0.05
+            )
+        sns.lineplot(
+            data=processed_df,
+            # x=x_axis,
+            x="x_numeric", 
+            y=metric,
+            units="Mouse",
+            estimator=None,
+            color="gray",
+            alpha=0.4,
+            linewidth=1,
+        )
+        sns.scatterplot(
+            data=processed_df, 
+            # x=x_axis, 
+            x="x_numeric", 
+            y=metric,
+            # hue="Mouse",
+            hue="Legend Label",
+            palette="tab10",
+            s=50,
+            edgecolor="gray",
+            linewidth=1,
+            )
+        
+        # Plot settings
+        if metric == "leak" or metric == "void":
+            current_max = processed_df[metric].max()
+            if current_max < 10:
+                plt.ylim(0, 10)
+            else: 
+                plt.ylim(0, current_max + 5)
+        if metric == "Avg Void Vol (ul)":
+            plt.ylim(0, 750)  
+        
+        plt.ylim(bottom=0)
+
+        plt.title(f"{group_to_plot.upper()}: {metric.upper()}")
+        plt.legend(title="Mice", bbox_to_anchor=(1.05, 1), loc="upper left")
+        plt.tight_layout()
+        # plt.show()
+
+        # Save plot
+        plot_file_name = save_path / f"{group_to_plot}_{metric}.png"
+        plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+        plt.close()
+        print(f"-- Saved {plot_file_name}")
+
+        # Distribution Plot
+        plt.figure(figsize=(7,6))
+
+        # Average to create distribution plot
+        if metric == "void" or metric == "leak":
+            dist_summary = processed_df.groupby(["Mouse", "cohort"])[metric].mean().reset_index()
+
+        if metric == "Avg Void Vol (ul)":
+            dist_summary = processed_df.groupby(["Mouse", "cohort"]).apply(
+            lambda x: pd.Series({
+                "Avg Void Vol (ul)": (x["Avg Void Vol (ul)"] * x["void"]).sum() / x["void"].sum() if x["void"].sum() > 0 else np.nan
+            }),
+            include_groups=False
+        ).reset_index()
+            
+        sns.kdeplot(data=dist_summary, x=metric, fill=True, alpha=0.2, bw_adjust=0.7)
+        sns.rugplot(data=dist_summary, x=metric, hue="cohort", height=0.1, linewidth=2)
+        
+        plt.title(f"{group_to_plot.upper()} {metric} Distribution (N={len(dist_summary)})")
+        plt.xlabel(f"{metric}")
+        plt.ylabel(f"Frequency")
+        # plt.show()
+
+        dist_file_name = save_path / f"{group_to_plot}_{metric}_distribution.png"
+        plt.savefig(dist_file_name, dpi=300, bbox_inches="tight")
+        plt.close()
+        print(f"-- Saved {dist_file_name}")
+
+
+
+
+def plot_sequential_data(root_dir: Path, plot_title:str, group_to_plot: str, mice_to_exclude: list, runs_to_include: list):
+    # Set up directories
+    today = date.today().strftime("%Y%m%d")
+    save_path = root_dir / "__PLOTS__" / f"{today}_{plot_title}"
     save_path.mkdir(parents = True, exist_ok = True)
 
     # Load MASTERDATA csv as master df
@@ -272,10 +417,15 @@ def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, m
     master_df = pd.read_csv(master_csv_path)
 
     # Filter and convert run column to str
-    processed_df = (master_df[master_df["group"].isin(groups_to_plot) &
+    processed_df = (master_df[master_df["group"].str.contains(group_to_plot) &
                               ~master_df["Mouse"].isin(mice_to_exclude)] 
                     .copy())
     processed_df["run"] = processed_df["run"].astype(str)
+
+    # Save data used to make plots
+    csv_file_name = save_path / f"{plot_title}_source_data.csv"
+    processed_df.to_csv(csv_file_name, index=False)
+    print(f"\nData saved to: {csv_file_name}")
 
     # Loop through these to create graphs
     metrics_to_plot = ["void", "leak", "Avg Void Vol (ul)"]
@@ -327,17 +477,282 @@ def plot_sequential_data(root_dir: Path, plot_title:str, groups_to_plot: list, m
         )
         
         # Plot settings
+        if metric == "void":
+            plt.ylim([0,10])
+            plt.ylabel(f"{metric.capitalize()} count")
+        if metric == "leak":
+            # plt.ylim([0,20])
+            plt.ylim([0,250])
+        if metric == "Avg Void Vol (ul)":
+            plt.ylim([0,750])
+            # plt.ylim([0,750])
+            plt.ylabel(f"{metric.capitalize()}")
+
         plt.title(f"{plot_title}: {metric.upper()}")
         plt.legend(title="Mice", bbox_to_anchor=(1.05,1), loc="upper left")
         plt.tight_layout()
 
         # Save plot
-        plot_file_name = save_path / f"{metric.upper()}.png"
+        plot_file_name = save_path / f"{plot_title}_{metric.upper()}.png"
         plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+        # plt.show()
+        plt.close()
         print(f"Saved {plot_file_name}")
+
+
+def plot_sequential_data_normalized(root_dir: Path, plot_title:str, group_to_plot: str, mice_to_exclude: list, runs_to_include: list, reference_run: str = "Baseline2"):
+    # Setup directories
+    today = date.today().strftime("%Y%m%d")
+    save_path = Path(root_dir / "__PLOTS__" / f"{today}_{plot_title}_normalized")
+    save_path.mkdir(parents=True, exist_ok=True)
+
+    # Load MASTERDATA csv as master_df
+    master_csv_path = list(root_dir.glob("MASTERDATA*"))[0]
+    master_df = pd.read_csv(master_csv_path)
+
+    # Filter and convert run column to str
+    processed_df = (master_df[master_df["group"].str.contains(group_to_plot) &
+                              ~master_df["Mouse"].isin(mice_to_exclude)] 
+                    .copy())
+    processed_df["run"] = processed_df["run"].astype(str)
+
+    # Get baseline data for normalization
+    baseline_df = processed_df[processed_df["run"] == reference_run].set_index("Mouse")
+
+    # Normalize
+    cols_to_norm = ["void", "leak", "Avg Void Vol (ul)"]
+    for col in cols_to_norm:
+        baseline_values_df = processed_df["Mouse"].map(baseline_df[col])
+        processed_df[f"{col} (raw change)"] = (processed_df[col] - baseline_values_df)
+        processed_df[f"{col} (% change)"] = ((processed_df[col] - baseline_values_df) / baseline_values_df) * 100
+
+        baseline_run_both_zero_mask = (baseline_values_df == 0) & (processed_df[col] == 0)
+        processed_df.loc[baseline_run_both_zero_mask, [f"{col} (% change)"]] = 0 # if both baseline and run value is 0, make the value 0 instead of NaN so plot still works
+
+        processed_df[f"{col} (% change)"] = processed_df[f"{col} (% change)"].replace([np.inf, -np.inf], np.nan) # replace infinity with NaN when baseline value is 0
+
+    # For plotting
+    x_axis = "run"
+    metrics_to_plot = [r"void (% change)", r"leak (% change)", r"Avg Void Vol (ul) (% change)", r"void (raw change)", r"leak (raw change)", r"Avg Void Vol (ul) (raw change)"]
+
+    # Save data used to make plots
+    csv_file_name = save_path / f"{plot_title}_source_data.csv"
+    processed_df.to_csv(csv_file_name, index=False)
+    print(f"\nData saved to: {csv_file_name}")
+
+    for metric in metrics_to_plot:
+        plt.figure(figsize=(9,6))
+        
+        # Create a map for x-axis jitter for scatter plot and x position from runs_to_include
+        unique_mice = processed_df["Mouse"].unique()
+        jitter_map = {mouse: (i - len(unique_mice) / 2) * 0.05 for i, mouse in enumerate(unique_mice)}
+        run_map = {val: i for i, val in enumerate(runs_to_include)}
+
+        processed_df["x_numeric"] = processed_df["run"].map(run_map) + processed_df["Mouse"].map(jitter_map)
+        processed_df["Legend Label"] = processed_df.apply(
+            lambda row: f"{row["Mouse"]} ({row["cohort"]})",
+            axis=1
+        )
+
+        # Plot
+        sns.barplot(
+            data=processed_df,
+            x="run",
+            y=metric,
+            order=runs_to_include,
+            alpha=0.3, 
+            width=0.6,
+            gap=0,
+            color="gray",
+            capsize=0.05
+        )
+        sns.lineplot(
+            data=processed_df,
+            x="x_numeric",
+            y=metric,
+            units="Mouse",
+            estimator=None,
+            color="gray",
+            alpha=0.4,
+            linewidth=1,
+        )   
+        sns.scatterplot(
+            data=processed_df,
+            x="x_numeric",
+            y=metric,
+            hue="Legend Label",
+            palette="tab10",
+            s=40,
+            edgecolor="gray",
+            linewidth=1
+        )
+
+        # Plot settings
+        if "%" in metric or "(ul)" in metric: 
+            plt.ylim([-500,500])
+            ticks = np.arange(-500, 501, 10)
+            labels = [str(t) if t % 50 == 0 else "" for t in ticks]
+            plt.yticks(ticks, labels)
+            bold_lines = [-400, -300, -200, -100, 0, 100, 200, 300, 400]
+
+        if metric == "void (raw change)":
+            plt.ylim([-10, 10])
+            ticks = np.arange(-10, 10, 1)
+            labels = [str(t) if t % 5 == 0 else "" for t in ticks]
+            plt.yticks(ticks, labels)
+            bold_lines = [-5, 0, 5]
+
+        if metric == "leak (raw change)":
+            plt.ylim([-20, 20])
+            ticks = np.arange(-20, 20, 1)
+            labels = [str(t) if t % 5 == 0 else "" for t in ticks]
+            plt.yticks(ticks, labels)
+            bold_lines = [-15, -10, -5, 0, 5, 10, 15]
+
+        for val in bold_lines:
+            plt.axhline(y=val, color='gray', linewidth=0.5, alpha=0.8, zorder=1)
+
+        plt.grid(axis="y", linestyle="--", linewidth=0.5, alpha=0.7)
+        plt.title(f"{plot_title}:\n {metric.upper()}")
+        plt.legend(title="Mice", bbox_to_anchor=(1.05, 1), loc="upper left")
+        plt.tight_layout()
+
+        # Save plot
+        plot_file_name = save_path / f"{plot_title}_{metric.upper()}_normalized.png"
+        plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+        # plt.show()
+        plt.close()
+        print(f"-- Saved {plot_file_name}")
+
+def plot_run_rasters(root_dir: Path, mice_to_exclude: list, void_color: str = "green", leak_color: str = "orange"):
+    # Initialize folder in __PLOTS__ 
+    today = date.today().strftime("%Y%m%d")
+    save_path = root_dir / "__PLOTS__" / f"{today}_all_raster_plots"
+    save_path.mkdir(parents = True, exist_ok = True)
+    print(f"\nCreated directory {save_path}")
+
+    # Loop through root dir and find directories that contain eventdata_processed
+    mvt_dirs = list(root_dir.rglob("*eventdata_processed.csv"))
+
+    # Plot for each mvt_dirs
+    for mvt in mvt_dirs:
+        # Extract info
+        run = mvt.parts[-2]
+        cohort = mvt.parts[-3]
+        metadata_path = mvt.with_name(mvt.stem.replace("_eventdata_processed", "_metadata")).with_suffix(".json")
+
+        # Read _eventdata_processed.csv and metadata.json
+        df = pd.read_csv(mvt)
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+
+        # Filter out events that ocurred after cutoff time
+        df_filtered = df[df["Within Time"]].reset_index(drop=True)
+        unique_mice = metadata["mice"]
+
+        # Initialize data for eventplot
+        data = [] # [m1_voids, m1_leaks, m2_voids, m2_leaks, ...]
+        colors = [] # [green, orange, green, orange, ...]
+        offsets = [] # [1, 1, 2, 2, ...]
+
+        # Create data for each mouse
+        for i, mouse in enumerate(unique_mice):
+            mouse_data = df_filtered[df_filtered["Mouse"].astype(str) == mouse]
+            void_data = mouse_data[mouse_data["Type"] == "void"]
+            leak_data = mouse_data[mouse_data["Type"] == "leak"]
+
+            void_times = list(void_data["Event Latency"].apply(helpers.hms_to_s))
+            leak_times = list(leak_data["Event Latency"].apply(helpers.hms_to_s))
+
+            data.extend([void_times, leak_times])
+            colors.extend([void_color, leak_color])
+            offsets.extend([i+1, i+1])
+
+        # Plot
+        plt.figure(figsize=(8, 4))
+        plt.eventplot(data, colors=colors, lineoffsets=offsets, linelengths=0.8)
+
+        # Plot settings
+        plt.title(f"{cohort} {run}")
+        plt.xlabel("Time (s)")
+        plt.ylabel("MouseID")
+        plt.yticks(range(1, len(unique_mice) + 1), unique_mice)
+        plt.margins(y=0)
+        plt.gca().invert_yaxis()
+        # plt.tight_layout()
         # plt.show()
 
-    # Save processed_df 
-    df_save_path = save_path / f"{plot_title}_plot_data.csv"
-    processed_df.to_csv(df_save_path, index=True)
-    print(f"Saved {df_save_path}")
+        # Save plot
+        plot_file_name = save_path / f"{cohort}_{run}.png"
+        plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+        plt.close()
+        print(f"-- Saved {plot_file_name}")
+
+
+def plot_run_rasters_v2(root_dir: Path, mice_to_exclude: list, void_color: str = "green", leak_color: str = "orange"):
+    # Initialize folder in __PLOTS__ 
+    today = date.today().strftime("%Y%m%d")
+    save_path = root_dir / "__PLOTS__" / f"{today}_all_raster_plots_v2"
+    save_path.mkdir(parents = True, exist_ok = True)
+    print(f"\nCreated directory {save_path}")
+
+    # Loop through root dir and find directories that contain eventdata_processed
+    mvt_dirs = list(root_dir.rglob("*eventdata_processed.csv"))
+
+    # Plot for each mvt_dirs
+    for mvt in mvt_dirs:
+        # Extract info
+        run = mvt.parts[-2]
+        cohort = mvt.parts[-3]
+        metadata_path = mvt.with_name(mvt.stem.replace("_eventdata_processed", "_metadata")).with_suffix(".json")
+
+        # Read _eventdata_processed.csv and metadata.json
+        df = pd.read_csv(mvt)
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+
+        # Filter out events that ocurred after cutoff time
+        df_filtered = df[df["Within Time"]].reset_index(drop=True)
+        unique_mice = metadata["mice"]
+
+        # Initialize lists
+        void_data_all = []
+        leak_data_all = []
+        offsets = []
+
+        # Create data for each mouse
+        for i, mouse in enumerate(unique_mice):
+            mouse_data = df_filtered[df_filtered["Mouse"].astype(str) == mouse]
+            
+            # Separate the types
+            void_times = list(mouse_data[mouse_data["Type"] == "void"]["Event Latency"].apply(helpers.hms_to_s))
+            leak_times = list(mouse_data[mouse_data["Type"] == "leak"]["Event Latency"].apply(helpers.hms_to_s))
+
+            void_data_all.append(void_times)
+            leak_data_all.append(leak_times)
+            offsets.append(i + 1)
+
+        plt.figure(figsize=(8, 4))
+        # Plot leaks first
+        plt.eventplot(leak_data_all, colors=leak_color, lineoffsets=offsets, linelengths=0.8, zorder=1)
+        # Plot voids on top 
+        plt.eventplot(void_data_all, colors=void_color, lineoffsets=offsets, linelengths=0.8, zorder=2)
+
+
+        # Plot settings
+        plt.title(f"{cohort} {run}")
+        plt.xlabel("Time (s)")
+        plt.ylabel("MouseID")
+        plt.yticks(range(1, len(unique_mice) + 1), unique_mice)
+        plt.margins(y=0)
+        plt.gca().invert_yaxis()
+        # plt.tight_layout()
+        # plt.show()
+
+        # Save plot
+        plot_file_name = save_path / f"{cohort}_{run}.png"
+        plt.savefig(plot_file_name, dpi=300, bbox_inches="tight")
+        plt.close()
+        print(f"-- Saved {plot_file_name}")
+
+
